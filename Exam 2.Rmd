@@ -1,0 +1,256 @@
+---
+title: "Exam 2"
+author: "Nasrin Khanam"
+date: "2025-11-20"
+output:
+  pdf_document: default
+  html_document: default
+  word_document: default
+---
+
+```{r}
+#Question 1: The relationship between the coefficients starting the line B0 and B1 which are equalto y0 and y1, depicting the intercepts and slop for the white subgroup. This then gets shifted once you add y2 and y3. y2 is going to shift the line to show how much nonwhite differs from white and y3 will show how much the nonwhite slope differs from white.
+```
+
+```{r}
+#Question 2
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+library(tidyverse)
+library(ggplot2)
+library(haven)
+library(lmtest)
+library(sandwich)
+library(AER)
+library(scales)
+library(modelsummary)
+
+setwd("/Users/Nasrinkhanam/Downloads")
+load("d_HHP2020_24.RData")
+
+data <- d_HHP2020_24
+data$K4SUM <- data$DOWN + data$ANX + data$INTEREST + data$WORRY
+
+data_use <- data %>%
+  select(K4SUM, Education, income_midpoint_factor, Age, Gender) %>%
+  na.omit()
+
+ols_model1 <- lm(K4SUM ~ Education + income_midpoint_factor + Age + Gender,
+                 data = data_use)
+
+ols_noEduc <- lm(K4SUM ~ income_midpoint_factor + Age + Gender,
+                 data = data_use)
+
+waldtest(ols_noEduc, ols_model1, vcov = vcovHC)
+
+ols_noIncome <- lm(K4SUM ~ Education + Age + Gender,
+                   data = data_use)
+
+waldtest(ols_noIncome, ols_model1, vcov = vcovHC)
+
+#Results: Both joint tests on income and education had p-values that were <2.2e-16, which is essentially zero, so we reject both null hypotheses. Because of this, we can agree that education and income both help explain people’s K4SUM mental-health scores. Income seems especially important because its F-value is large at 4388.7, suggesting that differences across income levels are strongly related to how often people report symptoms related to the survery questions.
+
+#Question 3:
+dat_adv <- d_HHP2020_24 %>%
+  mutate(
+    Age             = suppressWarnings(as.numeric(Age)),
+    income_midpoint = suppressWarnings(as.numeric(income_midpoint)),
+    Gender          = tolower(as.character(Gender)),
+    Education       = tolower(as.character(Education))
+  ) %>%
+  filter(
+    !is.na(work_kind),
+    !is.na(income_midpoint), !is.na(Age),
+    Age >= 25, Age <= 55,
+    Gender %in% c("female","male"),
+    Education %in% c("adv degree","advanced","graduate degree",
+                     "masters","master","phd","doctorate")
+  ) %>%
+  mutate(Gender = factor(Gender, levels = c("female","male")))
+#Quadratic Regression
+p_both <- ggplot(dat_adv, aes(x = Age, y = income_midpoint, color = Gender, fill = Gender)) +
+  geom_smooth(
+    method  = "lm",
+    formula = y ~ poly(x, 2),
+    se      = TRUE,
+    linewidth = 1.3,
+    alpha   = 0.25
+  ) +
+  scale_y_continuous(labels = dollar_format(accuracy = 1)) +
+  scale_color_manual(values = c("female" = "orchid4", "male" = "darkblue")) +
+  scale_fill_manual(values  = c("female" = "orchid1", "male" = "dodgerblue")) +
+  labs(
+    title    = "Income by Age and Gender (Advanced Degrees)",
+    subtitle = "Quadratic Regression",
+    x = "Age (years)",
+    y = "Income midpoint (USD)",
+    color = "Gender", fill = "Gender"
+  ) +
+  theme_minimal(base_size = 14)
+p_both
+#Levels and Logs
+# Full pooled quadratic with gender interactions
+m_level <- lm(income_midpoint ~ Age + I(Age^2) + Gender + Age:Gender + I(Age^2):Gender,
+              data = dat_adv)
+# Log-wage version
+m_log <- lm(log(income_midpoint) ~ Age + I(Age^2) + Gender + Age:Gender + I(Age^2):Gender,
+            data = dat_adv)
+modelsummary(
+  list("Linear Model" = m_level, "Log Model" = m_log),
+  stars = TRUE,
+  gof_map = c("nobs", "r.squared", "adj.r.squared")
+)
+# Robust coefficient tests
+ct_full <- coeftest(m_level, vcov. = vcovHC(m_level, type = "HC1"))
+ct_full
+# Robust 95% CIs
+beta_hat <- coef(m_level)
+V_hc1    <- vcovHC(m_level, type = "HC1")
+se_hc1   <- sqrt(diag(V_hc1))
+robust_ci <- tibble(
+  term    = names(beta_hat),
+  estimate= as.numeric(beta_hat),
+  se_hc1  = se_hc1,
+  ci95_lo = estimate - 1.96 * se_hc1,
+  ci95_hi = estimate + 1.96 * se_hc1
+)
+robust_ci
+# Restricted model 
+m_restricted <- lm(income_midpoint ~ Age + I(Age^2), data = dat_adv)
+# Wald test with robust vcov
+wt <- waldtest(m_restricted, m_level, vcov = function(x) vcovHC(x, type = "HC1"))
+wt
+bp <- bptest(m_level)
+bp
+pred_lin <- predict(m_level)
+pred_log <- exp(predict(m_log))
+mean_lin <- mean(pred_lin, na.rm = TRUE)
+mean_log <- mean(pred_log, na.rm = TRUE)
+c("Mean Predicted (Levels)" = mean_lin,
+  "Mean Predicted (Log back-transformed)" = mean_log)
+#Results: I decided to reuse a code that I didn't get to use during a previous lab submission. I focused on comparing male and female adults ages 25–55 with advanced degrees. We can conclude that income rises with age (Age coef ≈ 13,297, p < 2e-16) but at a decreasing rate, so earnings eventually level off. Men’s income grows faster with age than women’s, even if they may start lower at some ages. A Wald test comparing the full model to a version without gender terms gives F ≈ 814.4 with p < 2e-16, so gender and the gender age interactions are jointly very significant. The mean predicted income is about $143k in the levels model and $125k when using the log-income model.
+
+```
+```{r}
+#Question 4
+library(tidyverse)
+library(ggplot2)
+library(lmtest)
+library(sandwich)
+library(AER)
+
+setwd("/Users/Nasrinkhanam/Downloads")
+load("d_HHP2020_24.RData")
+
+data <- d_HHP2020_24
+
+data$K4SUM <- data$DOWN + data$ANX + data$INTEREST + data$WORRY
+
+data$MentalHealth_01 <- as.numeric(data$K4SUM > 8)
+data_use <- data %>%
+  select(MentalHealth_01, K4SUM, Education, income_midpoint_factor, Age, Gender) %>%
+  na.omit()
+
+data_use$Education             <- as.factor(data_use$Education)
+data_use$income_midpoint_factor<- as.factor(data_use$income_midpoint_factor)
+data_use$Gender                <- as.factor(data_use$Gender)
+
+#Part a
+m4_full <- lm(
+  MentalHealth_01 ~ Education + income_midpoint_factor + Age +
+    Gender + Education:Gender,
+  data = data_use
+)
+
+# I used Education, Income, Age, Gender, and an Education/Gender interaction. These variables are exogenous since they are determined before an individual's recent mental-health report. The interaction lets the effect of education differ for men and women instead of forcing it to be the same for both.
+
+# Part b
+ct_m4 <- coeftest(m4_full, vcov. = vcovHC(m4_full, type = "HC1"))
+ct_m4
+
+#The estimates look reasonable. We see the higher income categories all have large negative and highly significant coefficients (for example, moving from the lowest to $225k+ lowers the probability of poor mental health by about 0.27). Women, transgender, and other genders all have higher probabilities than men, which fits known mental-health patterns. Most education  effects are small and not significant, but some female/education interaction terms are negative and significant, suggesting education may help women a bit more.
+
+#Part c
+m4_noEduc <- lm(
+  MentalHealth_01 ~ income_midpoint_factor + Age + Gender,
+  data = data_use
+)
+
+waldtest(m4_noEduc, m4_full, vcov = function(x) vcovHC(x, type = "HC1"))
+
+#Part d
+levels_E <- levels(data_use$Education)
+levels_Y <- levels(data_use$income_midpoint_factor)
+
+new_people <- data.frame(
+  Education             = factor(c(levels_E[1], levels_E[min(2, length(levels_E))]),
+                                 levels = levels_E),
+  income_midpoint_factor= factor(c(levels_Y[1], levels_Y[min(3, length(levels_Y))]),
+                                 levels = levels_Y),
+  Age                   = c(30, 45),
+  Gender                = factor(c("female","male"), levels = levels(data_use$Gender))
+)
+
+new_people
+pred_probs <- predict(m4_full, newdata = new_people)
+pred_probs
+
+#For 30yr old females with less than high school and the lowest income midpoint $12,500, the predicted probability of poor mental health is about 0.58. For a 45-year-old male with some high school and an income midpoint of $40,000, the predicted probability is about 0.30. This shows that higher income and being male in this setup are associated with a lower predicted probability of reporting poor mental health.
+
+# Part e 
+pred_vals <- predict(m4_full)
+cutoff    <- mean(data_use$MentalHealth_01)
+
+pred_class <- as.numeric(pred_vals > cutoff)
+
+conf_mat <- table(pred = pred_class, true = data_use$MentalHealth_01)
+conf_mat
+
+type1_errors <- sum(pred_class == 1 & data_use$MentalHealth_01 == 0)
+
+type2_errors <- sum(pred_class == 0 & data_use$MentalHealth_01 == 1)
+
+c(Type1_errors = type1_errors,
+  Type2_errors = type2_errors)
+
+#Type 1 errors: 239,503 Type I errors Type 2 errors:  61,431
+
+#Question 5
+# Part a
+m5_logit <- glm(
+  MentalHealth_01 ~ Education + income_midpoint_factor + Age +
+    Gender + Education:Gender,
+  family = binomial,
+  data   = data_use
+)
+
+# Part b
+ct_m5 <- coeftest(m5_logit, vcov. = vcovHC(m5_logit, type = "HC1"))
+ct_m5
+
+# Part c
+m5_noEduc <- glm(
+  MentalHealth_01 ~ income_midpoint_factor + Age + Gender,
+  family = binomial,
+  data   = data_use
+)
+
+waldtest(m5_noEduc, m5_logit, vcov = function(x) vcovHC(x, type = "HC1"))
+
+# Part d
+pred_probs_logit <- predict(m5_logit, newdata = new_people, type = "response")
+pred_probs_logit
+
+# Part e
+pred_vals_logit  <- predict(m5_logit, type = "response")
+cutoff_logit     <- mean(data_use$MentalHealth_01)   
+pred_class_logit <- as.numeric(pred_vals_logit > cutoff_logit)
+
+conf_mat_logit <- table(pred = pred_class_logit, true = data_use$MentalHealth_01)
+conf_mat_logit
+
+type1_logit <- sum(pred_class_logit == 1 & data_use$MentalHealth_01 == 0)
+type2_logit <- sum(pred_class_logit == 0 & data_use$MentalHealth_01 == 1)
+
+c(Type1_errors_logit = type1_logit,
+  Type2_errors_logit = type2_logit)
+```
